@@ -1,0 +1,4 @@
+*.onnx
+.venv/
+__pycache__/
+*.part

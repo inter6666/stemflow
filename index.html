@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Stemflow · 视频伴奏提取</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #20211e;
+      background: #f7f6f1;
+      font:
+        15px system-ui,
+        "PingFang SC",
+        sans-serif;
+      text-align: center;
+    }
+    header,
+    footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: auto;
+      width: min(1120px, 90%);
+      padding: 24px 0;
+      border-bottom: 1px solid #deddd6;
+    }
+    b {
+      font: bold 24px Arial;
+      letter-spacing: -1px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    svg {
+      vertical-align: middle;
+    }
+    button,
+    a {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+      border: 0;
+      background: none;
+      text-decoration: none;
+    }
+    button:hover,
+    a:hover {
+      opacity: 0.8;
+    }
+    main {
+      width: min(780px, 92%);
+      margin: clamp(40px, 8vh, 92px) auto 70px;
+    }
+    small,
+    footer {
+      font: 12px monospace;
+      color: #696961;
+      letter-spacing: 0.5px;
+    }
+    small {
+      color: #bc400d;
+      font-weight: bold;
+      letter-spacing: 2px;
+    }
+    h1 {
+      font-size: clamp(32px, 5vw, 56px);
+      letter-spacing: -0.04em;
+      margin: 12px 0;
+    }
+    em {
+      color: #eb531c;
+      font-style: normal;
+    }
+    p {
+      color: #676862;
+      line-height: 1.8;
+      margin: 8px 0 32px;
+    }
+    section {
+      background: white;
+      padding: 10px;
+      border: 1px solid #deddd6;
+      border-radius: 26px;
+      box-shadow: 0 12px 35px #45260009;
+    }
+    article {
+      padding: 36px 12px;
+      border: 1.5px dashed #ceccc1;
+      border-radius: 18px;
+      background:
+        radial-gradient(#deded54d 1px, transparent 1px) center/14px 14px,
+        #fdfcf9;
+    }
+    .over {
+      border-color: #e95418;
+      background: #fff0e5;
+    }
+    figure {
+      margin: 0 auto;
+      position: relative;
+      display: grid;
+      place-items: center;
+      height: 138px;
+    }
+    canvas {
+      width: 100%;
+      height: 114px;
+      position: absolute;
+    }
+    i {
+      width: 130px;
+      height: 130px;
+      border-radius: 50%;
+      z-index: 1;
+      display: grid;
+      place-items: center;
+      background:
+        repeating-radial-gradient(#0000 0 2px, #fff2 2.5px, transparent 3px),
+        conic-gradient(
+          #151515,
+          #494949 14%,
+          #141414 26% 46%,
+          #555 63%,
+          #171717 76%
+        );
+      box-shadow:
+        0 8px 14px #0002,
+        inset 0 0 0 4px #171717;
+    }
+    i:before {
+      content: "";
+      width: 49px;
+      height: 49px;
+      border-radius: 50%;
+      background: radial-gradient(
+        white 3px,
+        #222 4px 5px,
+        #ff6025 6px 19px,
+        #ff976e 20px,
+        #ff6025 21px
+      );
+    }
+    .busy i {
+      animation: spin 2s linear infinite;
+    }
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+    h2 {
+      font-size: 21px;
+      margin: 22px 0 6px;
+      overflow-wrap: anywhere;
+    }
+    #note {
+      font-size: 13px;
+      margin: 0 0 22px;
+    }
+    .primary {
+      background: #ed5016;
+      color: white;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      justify-content: center;
+      border-radius: 12px;
+      font-weight: 600;
+      min-width: 184px;
+      padding: 15px 24px;
+    }
+    aside {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin: 18px 6px 0;
+      color: #696961;
+      font-size: 13px;
+    }
+    select {
+      padding: 6px;
+      border-radius: 7px;
+      border: 1px solid #d3d1c8;
+      background: transparent;
+      color: #252520;
+    }
+    audio,
+    progress {
+      display: block;
+      width: min(96%, 430px);
+      margin: 0 auto 20px;
+      accent-color: #ed5016;
+    }
+    dialog {
+      max-width: min(440px, 92%);
+      border: 0;
+      border-radius: 20px;
+      text-align: left;
+      padding: 28px;
+    }
+    dialog::backdrop {
+      background: #15140f66;
+    }
+    footer {
+      border-top: 1px solid #deddd6;
+      border-bottom: none;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 550px) {
+      aside {
+        flex-direction: column;
+        gap: 14px;
+      }
+      main {
+        margin-bottom: 46px;
+      }
+      p {
+        font-size: 14px;
+      }
+      article {
+        padding: 26px 8px;
+      }
+      b {
+        font-size: 21px;
+      }
+      footer {
+        font-size: 11px;
+      }
+    }
+  </style>
+  <header>
+    <b
+      ><svg width="34" height="34" viewBox="0 0 34 34">
+        <rect width="34" height="34" rx="10" fill="#ed5016" />
+        <path
+          d="M7 15v5m5-10v15m5-19v22m5-16v10m5-8v5"
+          stroke="white"
+          stroke-width="2.6"
+          stroke-linecap="round"
+        /></svg
+      >Stemflow</b
+    ><button onclick="document.querySelector('dialog').showModal()">
+      使用说明 ↗
+    </button>
+  </header>
+  <main>
+    <small>AI AUDIO SEPARATION</small>
+    <h1>去除人声，<em>提取伴奏</em></h1>
+    <p>上传视频，自动分离人声与音乐，在线试听并下载伴奏。</p>
+    <section>
+      <article>
+        <figure><canvas width="1400" height="228"></canvas><i></i></figure>
+        <h2 aria-live="polite">拖放视频到这里</h2>
+        <p id="note">支持 MP4、MOV、MKV、WebM、AVI、M4V</p>
+        <input type="file" accept=".mp4,.mov,.mkv,.webm,.avi,.m4v" hidden />
+        <progress hidden></progress>
+        <audio controls hidden></audio>
+        <button id="pick" class="primary">
+          <svg
+            width="20"
+            height="20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M10 13V2m-5 5 5-5 5 5M2 13v4h16v-4" /></svg
+          >选择视频
+        </button>
+        <a id="save" class="primary" hidden>下载伴奏 ↓</a>
+        <button id="again" hidden>重新选择</button>
+      </article>
+    </section>
+    <aside>
+      <span>单个视频最多 500 MB · 音轨最长 10 分钟</span
+      ><label
+        >输出格式　<select>
+          <option>WAV · 44.1 kHz</option>
+          <option>MP3 · 320 kbps</option>
+        </select></label
+      >
+    </aside>
+  </main>
+  <footer>
+    <a href="/source.zip" download>下载项目源码 ↓</a
+    ><span>处理结束后自动清理临时文件</span>
+  </footer>
+  <dialog>
+    <strong>如何提取伴奏</strong>
+    <p>
+      选择输出格式，拖入或选择一个视频，处理会自动开始。请保持页面打开，完成后可试听和下载。<br /><br />视频会发送到运行此应用的服务器，仅处理第一条音轨。人声可能略有残留，环境声和音效也可能保留。
+    </p>
+    <button class="primary" onclick="this.parentElement.close()">知道了</button>
+  </dialog>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const ctx = $("canvas").getContext("2d");
+    for (let j = -86; j <= 86; j++) {
+      const h =
+        5 +
+        Math.pow(1 - Math.abs(j) / 87, 0.6) *
+          (22 + 180 * Math.cos(j * 0.106) ** 2) *
+          (0.32 + 0.68 * Math.sin(j * 75) ** 2);
+      ctx.fillStyle = "rgba(248,90,25," + (1 - (j / 90) ** 2) + ")";
+      ctx.beginPath();
+      ctx.roundRect(697 + j * 8, 114 - h / 2, 5, h, 3);
+      ctx.fill();
+    }
+    const area = $("article"),
+      file = $("input"),
+      player = $("audio"),
+      pick = $("#pick"),
+      again = $("#again"),
+      save = $("#save"),
+      bar = $("progress"),
+      format = $("select");
+    const note = $("#note"),
+      title = $("h2"),
+      hint = note.textContent;
+    let controller;
+    function reset(msg = hint) {
+      player.pause();
+      if (save.href) URL.revokeObjectURL(save.href);
+      player.removeAttribute("src");
+      player.load();
+      save.removeAttribute("href");
+      player.hidden = save.hidden = again.hidden = bar.hidden = true;
+      pick.hidden = format.disabled = false;
+      title.textContent = "拖放视频到这里";
+      note.textContent = msg;
+      area.className = "";
+      file.value = "";
+    }
+    pick.onclick = () => file.click();
+    again.onclick = () => {
+      if (controller) controller.abort();
+      else reset();
+    };
+    file.onchange = () => start(file.files[0]);
+    area.ondragover = (e) => {
+      e.preventDefault();
+      if (!controller) area.classList.add("over");
+    };
+    area.ondragleave = () => area.classList.remove("over");
+    area.ondrop = (e) => {
+      e.preventDefault();
+      area.classList.remove("over");
+      start(e.dataTransfer.files[0]);
+    };
+    async function start(f) {
+      if (!f || controller) return;
+      reset();
+      if (f.size > 500 * 1024 ** 2)
+        return reset("文件超过 500 MB，请压缩后重试");
+      if (!/\.(mov|mp4|webm|avi|mkv|m4v)$/i.test(f.name))
+        return reset("格式不支持，请选择 MP4 等视频文件");
+      controller = new AbortController();
+      const mp3 = format.selectedIndex === 1;
+      pick.hidden = format.disabled = true;
+      again.hidden = bar.hidden = false;
+      bar.removeAttribute("value");
+      area.className = "busy";
+      again.textContent = "取消处理";
+      title.textContent = "正在上传并读取音轨…";
+      note.textContent = f.name.slice(0, 36);
+      const body = new FormData();
+      body.append("video", f);
+      try {
+        const res = await fetch("/extract?format=" + (mp3 ? "mp3" : "wav"), {
+          method: "POST",
+          body,
+          signal: controller.signal,
+        });
+        if (!res.ok)
+          throw Error(
+            res.status === 413
+              ? "文件过大，请压缩后重试"
+              : (await res.text()).slice(0, 90),
+          );
+        const total = Number(res.headers.get("X-Bytes")),
+          reader = res.body.getReader(),
+          parts = [];
+        let size = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          parts.push(value);
+          size += value.length;
+          bar.value = size / total;
+          title.textContent =
+            "正在分离人声 · " + Math.floor(bar.value * 100) + "%";
+        }
+        if (!size || (!mp3 && size !== total) || size < total * 0.99)
+          throw Error("传输中断，请重试");
+        const blob = new Blob(parts, {
+          type: mp3 ? "audio/mpeg" : "audio/wav",
+        });
+        player.src = save.href = URL.createObjectURL(blob);
+        save.download =
+          f.name.replace(/\.[^.]+$/, "") + "-伴奏." + (mp3 ? "mp3" : "wav");
+        title.textContent = "伴奏已提取";
+        note.textContent = save.download.slice(0, 48);
+        player.hidden = save.hidden = false;
+        bar.hidden = true;
+        area.className = "";
+        again.textContent = "重新选择";
+      } catch (e) {
+        reset(
+          e.name === "AbortError"
+            ? "已取消，服务器可能需要几秒钟清理任务"
+            : e.message,
+        );
+      } finally {
+        controller = null;
+      }
+    }
+  </script>
+</html>
