@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Stemflow · 视频伴奏提取</title>
+  <title>Stemflow · 视频音乐提取</title>
   <style>
     * {
       box-sizing: border-box;
@@ -233,6 +233,58 @@
         font-size: 11px;
       }
     }
+
+    fieldset {
+      border: none;
+      padding: 0;
+      margin: 0 0 18px;
+    }
+    nav {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    nav button {
+      padding: 15px 2px;
+      border: 1px solid #d4d1c9;
+      background: white;
+      border-radius: 12px;
+      font-weight: 600;
+    }
+    nav button[aria-pressed="true"] {
+      border-color: #ed5016;
+      color: #bd3805;
+      background: #fff1e8;
+    }
+    #desc {
+      margin: 14px auto;
+      font-size: 14px;
+    }
+    #settings {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      justify-content: center;
+      align-items: center;
+      font-size: 14px;
+    }
+    video {
+      display: block;
+      max-width: 100%;
+      width: 500px;
+      max-height: 320px;
+      margin: 0 auto 18px;
+      background: black;
+      border-radius: 12px;
+    }
+    @media (max-width: 500px) {
+      nav button {
+        font-size: 13px;
+      }
+      main {
+        margin-top: 26px;
+      }
+    }
   </style>
   <header>
     <b
@@ -250,9 +302,33 @@
     </button>
   </header>
   <main>
-    <small>AI AUDIO SEPARATION</small>
-    <h1>去除人声，<em>提取伴奏</em></h1>
-    <p>上传视频，自动分离人声与音乐，在线试听并下载伴奏。</p>
+    <small>STEMFLOW AUDIO STUDIO</small>
+    <h1>提取音乐，<em>去除人声</em></h1>
+    <fieldset>
+      <nav aria-label="处理方式">
+        <button data-mode="original" aria-pressed="true">提取原声</button>
+        <button data-mode="music" aria-pressed="false">提取伴奏</button>
+        <button data-mode="video" aria-pressed="false">视频去人声</button>
+      </nav>
+      <p id="desc"></p>
+      <div id="settings">
+        <label id="formats"
+          >输出格式
+          <select id="format">
+            <option value="wav">WAV · 24 位</option>
+            <option value="mp3">MP3 · 320 kbps</option>
+            <option value="m4a">M4A · 复制原音轨</option>
+          </select></label
+        >
+        <label id="levels" hidden
+          >分离质量
+          <select id="quality">
+            <option value="high">高质量 · 二次分离</option>
+            <option value="fast">快速</option>
+          </select></label
+        >
+      </div>
+    </fieldset>
     <section>
       <article>
         <figure><canvas width="1400" height="228"></canvas><i></i></figure>
@@ -260,7 +336,8 @@
         <p id="note">支持 MP4、MOV、MKV、WebM、AVI、M4V</p>
         <input type="file" accept=".mp4,.mov,.mkv,.webm,.avi,.m4v" hidden />
         <progress hidden></progress>
-        <audio controls hidden></audio>
+        <audio controls hidden></audio
+        ><video controls playsinline hidden></video>
         <button id="pick" class="primary">
           <svg
             width="20"
@@ -278,24 +355,16 @@
         <button id="again" hidden>重新选择</button>
       </article>
     </section>
-    <aside>
-      <span>单个视频最多 500 MB · 音轨最长 10 分钟</span
-      ><label
-        >输出格式　<select>
-          <option>WAV · 44.1 kHz</option>
-          <option>MP3 · 320 kbps</option>
-        </select></label
-      >
-    </aside>
+    <aside>单个视频最多 500 MB · 音轨最长 10 分钟</aside>
   </main>
   <footer>
     <a href="/source.zip" download>下载项目源码 ↓</a
     ><span>处理结束后自动清理临时文件</span>
   </footer>
   <dialog>
-    <strong>如何提取伴奏</strong>
+    <strong>如何选择模式</strong>
     <p>
-      选择输出格式，拖入或选择一个视频，处理会自动开始。请保持页面打开，完成后可试听和下载。<br /><br />视频会发送到运行此应用的服务器，仅处理第一条音轨。人声可能略有残留，环境声和音效也可能保留。
+      提取原声保留全部声音。提取伴奏会尽量去除说话声和歌声。视频去人声会保留画面并替换音轨。高质量模式会增加处理时间。<br /><br />选好模式后，拖入或选择一个视频，处理会自动开始。请保持页面打开，完成后可试听和下载。<br /><br />视频会发送到运行此应用的服务器，仅处理第一条音轨。人声可能略有残留，环境声和音效也可能保留。
     </p>
     <button class="primary" onclick="this.parentElement.close()">知道了</button>
   </dialog>
@@ -315,12 +384,35 @@
     }
     const area = $("article"),
       file = $("input"),
-      player = $("audio"),
       pick = $("#pick"),
       again = $("#again"),
       save = $("#save"),
       bar = $("progress"),
-      format = $("select");
+      format = $("#format");
+    let mode = "original",
+      player = $("audio"),
+      token;
+    function choose(next) {
+      mode = next;
+      const video = mode === "video",
+        original = mode === "original";
+      player = video ? $("video") : $("audio");
+      $("#formats").hidden = video;
+      $("#levels").hidden = original;
+      format.options[2].hidden = !original;
+      if (!original && format.value === "m4a") format.value = "wav";
+      for (const b of document.querySelectorAll("nav button"))
+        b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+      $("#desc").textContent = {
+        original:
+          "导出完整音频，保留音乐、歌声和对白。原音轨为 AAC 时可选 M4A 直接复制。",
+        music: "尽量去掉歌声和对白，只下载伴奏音频。部分环境音可能保留。",
+        video: "保留画面，尽量去除人声，导出带伴奏的 MP4 视频。",
+      }[mode];
+    }
+    for (const b of document.querySelectorAll("nav button"))
+      b.onclick = () => choose(b.dataset.mode);
+    choose(mode);
     const note = $("#note"),
       title = $("h2"),
       hint = note.textContent;
@@ -332,7 +424,8 @@
       player.load();
       save.removeAttribute("href");
       player.hidden = save.hidden = again.hidden = bar.hidden = true;
-      pick.hidden = format.disabled = false;
+      pick.hidden = $("fieldset").disabled = false;
+      $("figure").hidden = false;
       title.textContent = "拖放视频到这里";
       note.textContent = msg;
       area.className = "";
@@ -340,8 +433,10 @@
     }
     pick.onclick = () => file.click();
     again.onclick = () => {
-      if (controller) controller.abort();
-      else reset();
+      if (controller) {
+        controller.abort();
+        fetch("/progress/" + token, { method: "DELETE" }).catch(() => {});
+      } else reset();
     };
     file.onchange = () => start(file.files[0]);
     area.ondragover = (e) => {
@@ -362,8 +457,31 @@
       if (!/\.(mov|mp4|webm|avi|mkv|m4v)$/i.test(f.name))
         return reset("格式不支持，请选择 MP4 等视频文件");
       controller = new AbortController();
-      const mp3 = format.selectedIndex === 1;
-      pick.hidden = format.disabled = true;
+      const ext = mode === "video" ? "mp4" : format.value;
+      const label = { video: "去人声视频", music: "伴奏", original: "原声" }[
+        mode
+      ];
+      token = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+      const query = new URLSearchParams({
+        mode,
+        format: ext,
+        quality: $("#quality").value,
+        job: token,
+      });
+      let receiving = false;
+      const current = token;
+      const timer = setInterval(async () => {
+        try {
+          const r = await fetch("/progress/" + current, { cache: "no-store" });
+          if (!r.ok) return;
+          const state = await r.json();
+          if (current !== token || receiving || !controller) return;
+          title.textContent =
+            state.stage + (state.percent ? " · " + state.percent + "%" : "…");
+          if (state.percent) bar.value = state.percent / 100;
+        } catch {}
+      }, 1200);
+      pick.hidden = $("fieldset").disabled = true;
       again.hidden = bar.hidden = false;
       bar.removeAttribute("value");
       area.className = "busy";
@@ -373,11 +491,12 @@
       const body = new FormData();
       body.append("video", f);
       try {
-        const res = await fetch("/extract?format=" + (mp3 ? "mp3" : "wav"), {
+        const res = await fetch("/extract?" + query, {
           method: "POST",
           body,
           signal: controller.signal,
         });
+        receiving = true;
         if (!res.ok)
           throw Error(
             res.status === 413
@@ -395,17 +514,18 @@
           size += value.length;
           bar.value = size / total;
           title.textContent =
-            "正在分离人声 · " + Math.floor(bar.value * 100) + "%";
+            "正在接收文件 · " + Math.floor(bar.value * 100) + "%";
         }
-        if (!size || (!mp3 && size !== total) || size < total * 0.99)
-          throw Error("传输中断，请重试");
+        if (!size || size !== total) throw Error("传输中断，请重试");
         const blob = new Blob(parts, {
-          type: mp3 ? "audio/mpeg" : "audio/wav",
+          type: res.headers.get("Content-Type"),
         });
         player.src = save.href = URL.createObjectURL(blob);
         save.download =
-          f.name.replace(/\.[^.]+$/, "") + "-伴奏." + (mp3 ? "mp3" : "wav");
-        title.textContent = "伴奏已提取";
+          f.name.replace(/\.[^.]+$/, "") + "-" + label + "." + ext;
+        title.textContent = label + "已生成";
+        save.textContent = "下载" + label + " ↓";
+        $("figure").hidden = mode === "video";
         note.textContent = save.download.slice(0, 48);
         player.hidden = save.hidden = false;
         bar.hidden = true;
@@ -414,10 +534,11 @@
       } catch (e) {
         reset(
           e.name === "AbortError"
-            ? "已取消，服务器可能需要几秒钟清理任务"
+            ? "已取消，当前分段结束后可重新处理"
             : e.message,
         );
       } finally {
+        clearInterval(timer);
         controller = null;
       }
     }

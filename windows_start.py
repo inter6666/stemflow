@@ -63,8 +63,7 @@ def serve():
     import app
     from werkzeug.serving import make_server
 
-    print("[3/3] 正在加载模型，首次需要下载约 67 MB…", flush=True)
-    app.model = app.load_model()
+    print("[3/3] 正在启动本地网页…", flush=True)
     with make_server("127.0.0.1", 0, app.app, threaded=True) as server:
         url = f"http://127.0.0.1:{server.server_port}/"
         print(f"已启动。如浏览器未自动打开，请访问 {url}", flush=True)
