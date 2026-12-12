@@ -102,6 +102,8 @@ def source():
             "requirements.txt",
             "README.md",
             "test_app.py",
+            "Start.cmd",
+            "windows_start.py",
             ".gitignore",
         ):
             archive.write(ROOT / name, "stemflow/" + name)
