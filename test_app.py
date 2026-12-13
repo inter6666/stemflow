@@ -23,7 +23,7 @@ class Tests(unittest.TestCase):
             for frames in (1, app.STEP, app.STEP + 1, app.STEP * 2 + 123):
                 data = np.random.default_rng(42).random((frames, 2), dtype=np.float32)
                 data.tofile(raw)
-                for quality in ("fast", "high", "strong"):
+                for quality in ("fast", "high", "strong", "game", "classic"):
                     out = np.concatenate(list(app.chunks(raw, frames, quality)))
                     self.assertEqual(out.shape, data.shape)
                     np.testing.assert_allclose(out, data, atol=2e-7)
@@ -31,7 +31,7 @@ class Tests(unittest.TestCase):
     def test_model_bias_on_silence(self):
         silence = np.zeros((2, app.SIZE), dtype=np.float32)
         with patch("app.separate", return_value=np.full_like(silence, 0.001)):
-            for mode in ("fast", "high", "strong"):
+            for mode in ("fast", "high", "strong", "game"):
                 self.assertFalse(app.process_window(silence, mode).any())
 
     def test_balanced_polarities(self):
@@ -55,6 +55,36 @@ class Tests(unittest.TestCase):
         strong = app.clean(mix, leaked, voice)
         self.assertLess(np.mean(strong * voice), 0.2 * np.mean(normal * voice))
         self.assertGreater(np.mean(strong * music), 0.98 * np.mean(music**2))
+
+    def test_game_preserves_effects_and_rejects_voice(self):
+        t = np.arange(44100) / 44100
+        tone = np.sin(2 * np.pi * 2800 * t) * 0.1
+        speech = np.sin(2 * np.pi * 360 * t) * 0.4
+        effects = np.stack([tone, -0.5 * tone]).astype("f")
+        speech = np.stack([speech, speech]).astype("f")
+        mix = effects + speech
+        estimate = 0.95 * effects + 0.15 * speech
+        out = app.preserve_effects(mix, estimate, speech)
+        # Keep the original stereo difference and the level of the quiet cue.
+        np.testing.assert_allclose(out[0] - out[1], effects[0] - effects[1], atol=2e-6)
+        self.assertGreater(np.mean(out * effects), 0.98 * np.mean(effects**2))
+        self.assertLess(abs(np.mean(out * speech)), 0.05 * np.mean(speech**2))
+        # Off-centre voice should not be reintroduced by side restoration.
+        speech[1] = 0
+        self.assertLess(
+            np.max(abs(app.preserve_effects(speech, 0 * speech, speech))), 1e-6
+        )
+
+    def test_classic_reproduces_v2(self):
+        x = np.ones((2, 100), dtype="f")
+        with patch(
+            "app.separate", side_effect=lambda data, vocals: data * 0.8
+        ) as model:
+            out = app.process_window(x, "classic")
+            self.assertEqual(model.call_count, 2)
+            np.testing.assert_allclose(
+                out, x * (0.25 * 0.8 + 0.75 * 0.64 / 1.022), rtol=1e-6
+            )
 
     @patch("app.get_model")
     @patch("app.separate", lambda x, vocals: np.zeros_like(x) if vocals else x)
@@ -95,4 +125,5 @@ class Tests(unittest.TestCase):
             self.assertIn(b"ftyp", extract("original", "m4a")[:16])
             model.assert_not_called()
             self.assertGreater(len(extract("music", "mp3")), 30000)
-            self.assertIn(b"ftyp", extract("video", "mp4", "strong")[:16])
+            for mode in ("game", "classic", "strong"):
+                self.assertIn(b"ftyp", extract("video", "mp4", mode)[:16])

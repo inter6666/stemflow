@@ -321,8 +321,10 @@
           </select></label
         >
         <label id="levels" hidden
-          >分离质量
+          >处理方式
           <select id="quality">
+            <option value="game">游戏音效优先</option>
+            <option value="classic">第二版原效果</option>
             <option value="high">高质量 · 降底噪</option>
             <option value="strong">多人声强力去除 · 双模型</option>
             <option value="fast">快速</option>
@@ -333,10 +335,7 @@
         id="notice"
         hidden
         style="color: #805139; font-size: 13px; margin-top: 12px"
-      >
-        适合游戏开黑、多人对白。首次额外下载约 67
-        MB，处理更慢，部分音效和乐器也可能减弱。
-      </div>
+      ></div>
     </fieldset>
     <section>
       <article>
@@ -361,6 +360,7 @@
           >选择视频
         </button>
         <a id="save" class="primary" hidden>下载伴奏 ↓</a>
+        <button id="compare" hidden>对比原片</button>
         <button id="again" hidden>重新选择</button>
       </article>
     </section>
@@ -373,7 +373,7 @@
   <dialog>
     <strong>如何选择模式</strong>
     <p>
-      提取原声保留全部声音。提取伴奏会尽量去除说话声和歌声。视频去人声会保留画面并替换音轨。高质量模式可减少模型底噪。多人同时说话时可试用双模型强力去除。<br /><br />选好模式后，拖入或选择一个视频，处理会自动开始。请保持页面打开，完成后可试听和下载。<br /><br />视频会发送到运行此应用的服务器，仅处理第一条音轨。人声可能略有残留，环境声和音效也可能保留。
+      提取原声保留全部声音。提取伴奏会尽量去除说话声和歌声。视频去人声会保留画面并替换音轨。游戏视频建议先用「游戏音效优先」，想保留第二版的处理方式可选择「第二版原效果」。<br /><br />选好模式后，拖入或选择一个视频，处理会自动开始。请保持页面打开，完成后可试听和下载。<br /><br />视频会发送到运行此应用的服务器，仅处理第一条音轨。人声可能略有残留，环境声和音效也可能保留。
     </p>
     <button class="primary" onclick="this.parentElement.close()">知道了</button>
   </dialog>
@@ -401,6 +401,15 @@
     let mode = "original",
       player = $("audio"),
       token;
+    const preferences = { music: "high", video: "game" };
+    const tips = {
+      game: "优先保留脚步、提示音和空间感。重叠对白可能略有残留。首次使用双模型需额外下载约 67 MB。",
+      classic: "沿用第二版两次分离，方便对比。可能重新出现轻微底噪。",
+      strong:
+        "优先压低多人对白，会削弱部分音效和乐器。首次使用双模型需额外下载约 67 MB。",
+      fast: "单次分离，适合快速检查效果。",
+      high: "减少模型底噪，适合以音乐为主的视频。",
+    };
     function choose(next) {
       mode = next;
       const video = mode === "video",
@@ -408,7 +417,11 @@
       player = video ? $("video") : $("audio");
       $("#formats").hidden = video;
       $("#levels").hidden = original;
-      $("#notice").hidden = original || $("#quality").value !== "strong";
+      $("#notice").hidden = original;
+      if (!original) {
+        $("#quality").value = preferences[mode];
+        $("#notice").textContent = tips[preferences[mode]];
+      }
       format.options[2].hidden = !original;
       if (!original && format.value === "m4a") format.value = "wav";
       for (const b of document.querySelectorAll("nav button"))
@@ -417,19 +430,52 @@
         original:
           "导出完整音频，保留音乐、歌声和对白。原音轨为 AAC 时可选 M4A 直接复制。",
         music: "尽量去掉歌声和对白，只下载伴奏音频。部分环境音可能保留。",
-        video: "保留画面，尽量去除人声，导出带伴奏的 MP4 视频。",
+        video: "保留画面和背景音效，尽量去除人声，导出 MP4。",
       }[mode];
     }
     for (const b of document.querySelectorAll("nav button"))
       b.onclick = () => choose(b.dataset.mode);
-    $("#quality").onchange = () => choose(mode);
+    $("#quality").onchange = () => {
+      preferences[mode] = $("#quality").value;
+      choose(mode);
+    };
     choose(mode);
     const note = $("#note"),
       title = $("h2"),
       hint = note.textContent;
-    let controller;
+    let controller, sourceUrl;
+    const compare = $("#compare"),
+      processed = $("video");
+    let originalPlaying = false;
+    function switchVideo(original) {
+      const time = processed.currentTime;
+      const paused = processed.paused;
+      const speed = processed.playbackRate;
+      originalPlaying = original;
+      compare.textContent = original ? "返回处理版" : "对比原片";
+      processed.onloadedmetadata = () => {
+        processed.currentTime = Math.min(time, processed.duration);
+        processed.playbackRate = speed;
+        if (!paused) processed.play().catch(() => {});
+      };
+      processed.onerror = () => {
+        if (original) {
+          switchVideo(false);
+          note.textContent = "浏览器无法播放原片，仍可下载处理版。";
+          compare.hidden = true;
+        }
+      };
+      processed.src = original ? sourceUrl : save.href;
+    }
+    compare.onclick = () => switchVideo(!originalPlaying);
     function reset(msg = hint) {
       player.pause();
+      processed.onloadedmetadata = processed.onerror = null;
+      if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+      sourceUrl = null;
+      compare.hidden = true;
+      originalPlaying = false;
+      compare.textContent = "对比原片";
       if (save.href) URL.revokeObjectURL(save.href);
       player.removeAttribute("src");
       player.load();
@@ -532,8 +578,20 @@
           type: res.headers.get("Content-Type"),
         });
         player.src = save.href = URL.createObjectURL(blob);
+        if (mode === "video") {
+          sourceUrl = URL.createObjectURL(f);
+          compare.hidden = false;
+        }
         save.download =
-          f.name.replace(/\.[^.]+$/, "") + "-" + label + "." + ext;
+          f.name.replace(/\.[^.]+$/, "") +
+          "-" +
+          label +
+          (mode === "original"
+            ? ""
+            : "-" +
+              $("#quality").selectedOptions[0].textContent.split(" · ")[0]) +
+          "." +
+          ext;
         title.textContent = label + "已生成";
         save.textContent = "下载" + label + " ↓";
         $("figure").hidden = mode === "video";

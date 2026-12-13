@@ -110,6 +110,50 @@ def clean(x, music, voice=None):
     return result[:, : x.shape[-1]]
 
 
+def preserve_effects(x, music, voice):
+    """Use the original sound where there is little evidence of voice."""
+    kw = dict(nperseg=2048, noverlap=1536)
+    mix = signal.stft(x, **kw)[2]
+    inst = signal.stft(music, **kw)[2]
+    v = signal.stft(voice, **kw)[2]
+
+    def power(z):
+        return gaussian_filter(np.mean(np.abs(z) ** 2, axis=0), (1, 1))
+
+    # Estimate speech confidence independently using each model.
+    p_inst = power(inst)
+    p_removed = power(mix - inst)
+    p_voice = power(v)
+    p_back = power(mix - v)
+    first = p_removed / (p_inst + p_removed + 1e-12)
+    second = p_voice / (p_voice + p_back + 1e-12)
+    evidence = np.maximum(first, second)
+
+    # Favor the original attack where both models still see background sound.
+    energy = power(mix)
+    prior = np.roll(energy, 3, axis=1)
+    onset = np.clip((energy - 3 * prior) / (energy + 1e-10), 0, 1)
+    onset[:, :3] = 0
+    evidence *= 1 - 0.35 * onset * (1 - evidence)
+    amount = np.clip((evidence - 0.015) / 0.34, 0, 1)
+    amount = amount**2 * (3 - 2 * amount)
+    # When a voice is present, use the complex background estimate.
+    # Otherwise return to the untouched stereo mix.
+    out = mix + amount * (inst - mix)
+    out *= 1 - 0.94 * np.clip((first - 0.50) / 0.50, 0, 1) * np.clip(second * 1.5, 0, 1)
+    out *= np.minimum(1, np.abs(mix) / (np.abs(out) + 1e-10))
+    # Retain spatial cues when the voice estimate is centered. For panned
+    # voices, leave the filtered side channel alone.
+    side = (mix[0] - mix[1]) * 0.5
+    side_power = power(side[None])
+    side_voice = power(((v[0] - v[1]) * 0.5)[None])
+    trust = np.clip(1 - 4 * side_voice / (side_power + 1e-12), 0, 1)
+    correction = trust * (side - (out[0] - out[1]) * 0.5)
+    out[0] += correction
+    out[1] -= correction
+    return signal.istft(out, **kw)[1][:, : x.shape[-1]]
+
+
 def process_window(x, quality, job=None):
     def predict(data, label, vocals=False):
         if job is not None:
@@ -119,9 +163,14 @@ def process_window(x, quality, job=None):
         return separate(data, vocals=vocals)
 
     music = predict(x, "正在分离人声")
+    if quality == "classic":
+        # Reproduce v2's two successive instrumental passes for comparison.
+        return 0.25 * music + 0.75 * predict(music, "正在进行第二次分离") / 1.022
     if quality != "fast":
         # Odd-symmetric estimate cancels the MDX bias, including its response to silence.
         music = (music - predict(-x, "正在消除模型底噪")) * 0.5
+    if quality == "game":
+        return preserve_effects(x, music, predict(x, "正在保留游戏音效", True))
     voice = predict(x, "正在抑制重叠人声", True) if quality == "strong" else None
     return clean(x, music, voice)
 
@@ -248,7 +297,7 @@ def export(path, mode, fmt, quality, job):
         "正在加载分离模型" if MODEL.exists() else "首次下载分离模型，约 67 MB"
     )
     get_model(False)
-    if quality == "strong":
+    if quality in ("strong", "game"):
         job["stage"] = (
             "正在加载人声模型" if VOCAL_MODEL.exists() else "首次下载人声模型，约 67 MB"
         )
@@ -373,8 +422,8 @@ def extract():
             or (mode != "original" and fmt == "m4a")
         ):
             return "不支持的处理模式或格式", 400
-        quality = request.args.get("quality", "high")
-        if quality not in ("fast", "high", "strong"):
+        quality = request.args.get("quality", "game" if mode == "video" else "high")
+        if quality not in ("fast", "high", "strong", "game", "classic"):
             return "不支持的分离质量", 400
         output = export(path, mode, fmt, quality, job)
 
