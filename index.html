@@ -323,10 +323,19 @@
         <label id="levels" hidden
           >分离质量
           <select id="quality">
-            <option value="high">高质量 · 二次分离</option>
+            <option value="high">高质量 · 降底噪</option>
+            <option value="strong">多人声强力去除 · 双模型</option>
             <option value="fast">快速</option>
           </select></label
         >
+      </div>
+      <div
+        id="notice"
+        hidden
+        style="color: #805139; font-size: 13px; margin-top: 12px"
+      >
+        适合游戏开黑、多人对白。首次额外下载约 67
+        MB，处理更慢，部分音效和乐器也可能减弱。
       </div>
     </fieldset>
     <section>
@@ -364,7 +373,7 @@
   <dialog>
     <strong>如何选择模式</strong>
     <p>
-      提取原声保留全部声音。提取伴奏会尽量去除说话声和歌声。视频去人声会保留画面并替换音轨。高质量模式会增加处理时间。<br /><br />选好模式后，拖入或选择一个视频，处理会自动开始。请保持页面打开，完成后可试听和下载。<br /><br />视频会发送到运行此应用的服务器，仅处理第一条音轨。人声可能略有残留，环境声和音效也可能保留。
+      提取原声保留全部声音。提取伴奏会尽量去除说话声和歌声。视频去人声会保留画面并替换音轨。高质量模式可减少模型底噪。多人同时说话时可试用双模型强力去除。<br /><br />选好模式后，拖入或选择一个视频，处理会自动开始。请保持页面打开，完成后可试听和下载。<br /><br />视频会发送到运行此应用的服务器，仅处理第一条音轨。人声可能略有残留，环境声和音效也可能保留。
     </p>
     <button class="primary" onclick="this.parentElement.close()">知道了</button>
   </dialog>
@@ -399,6 +408,7 @@
       player = video ? $("video") : $("audio");
       $("#formats").hidden = video;
       $("#levels").hidden = original;
+      $("#notice").hidden = original || $("#quality").value !== "strong";
       format.options[2].hidden = !original;
       if (!original && format.value === "m4a") format.value = "wav";
       for (const b of document.querySelectorAll("nav button"))
@@ -412,6 +422,7 @@
     }
     for (const b of document.querySelectorAll("nav button"))
       b.onclick = () => choose(b.dataset.mode);
+    $("#quality").onchange = () => choose(mode);
     choose(mode);
     const note = $("#note"),
       title = $("h2"),

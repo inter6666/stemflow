@@ -15,6 +15,7 @@ import imageio_ffmpeg
 import numpy as np
 import onnxruntime as ort
 from scipy import signal
+from scipy.ndimage import gaussian_filter
 
 ROOT = Path(__file__).resolve().parent
 MODEL = ROOT / "model.onnx"
@@ -30,39 +31,104 @@ app.config["MAX_CONTENT_LENGTH"] = LIMIT + 65536
 busy = threading.Lock()
 
 
-@lru_cache(maxsize=1)
-def get_model():
-    if not MODEL.exists():
-        part = MODEL.with_suffix(".part")
-        print("下载 UVR 模型…", flush=True)
-        urllib.request.urlretrieve(URL, part)
-        if hashlib.sha256(part.read_bytes()).hexdigest() != SHA:
+VOCAL_MODEL = ROOT / "vocals.onnx"
+VOCAL_URL = URL.rsplit("/", 1)[0] + "/UVR-MDX-NET-Voc_FT.onnx"
+VOCAL_SHA = "534b2070fcc7df514b13ef660dc8cbb328679c2374d04354a5c42bb14ecce111"
+
+
+@lru_cache(maxsize=2)
+def get_model(vocals):
+    path, url, digest = (
+        (VOCAL_MODEL, VOCAL_URL, VOCAL_SHA) if vocals else (MODEL, URL, SHA)
+    )
+    if not path.exists():
+        part = path.with_suffix(".part")
+        print(f"下载 {path.name}…", flush=True)
+        urllib.request.urlretrieve(url, part)
+        if hashlib.sha256(part.read_bytes()).hexdigest() != digest:
             raise ValueError("模型校验失败，请重新下载")
-        part.replace(MODEL)
-    elif hashlib.sha256(MODEL.read_bytes()).hexdigest() != SHA:
-        raise ValueError("请移除损坏的 model.onnx 并重启")
+        part.replace(path)
+    elif hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        raise ValueError(f"请移除损坏的 {path.name} 并重启")
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = min(2, os.cpu_count() or 1)
-    return ort.InferenceSession(str(MODEL), opts, providers=["CPUExecutionProvider"])
+    # Avoid keeping two models' scratch arenas resident between passes.
+    opts.enable_cpu_mem_arena = False
+    opts.enable_mem_pattern = False
+    return ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
 
 
-def separate(x):
-    # Pack stereo real/imaginary parts in the channel order expected by MDX.
-    params = dict(nperseg=FFT, noverlap=FFT - HOP)
-    spec = signal.stft(x, **params)[2] * (FFT / 2)
-    spec = spec[:, :-1]
+def separate(x, vocals=False):
+    # Both MDX networks expect 3072 bins but use different FFT sizes.
+    fft, scale = (7680, 1.021) if vocals else (FFT, 1.022)
+    params = dict(nperseg=fft, noverlap=fft - HOP)
+    spec = signal.stft(x, **params)[2][:, :3072] * (fft / 2)
     spec[:, :3] = 0
-    data = np.stack([spec.real, spec.imag], axis=1).reshape(1, 4, FFT // 2, 256)
-    model = get_model()
+    data = np.stack([spec.real, spec.imag], axis=1).reshape(1, 4, 3072, 256)
+    model = get_model(vocals)
     pred = model.run(None, {model.get_inputs()[0].name: data})[0][0]
     out = pred[::2] + 1j * pred[1::2]
-    out = np.pad(out, ((0, 0), (0, 1), (0, 0)))
-    return signal.istft(out / (FFT / 2), **params)[1] * 1.022
+    out = np.pad(out, ((0, 0), (0, fft // 2 + 1 - 3072), (0, 0)))
+    return signal.istft(out / (fft / 2), **params)[1] * scale
 
 
-def chunks(raw, frames, high):
+def clean(x, music, voice=None):
+    """Suppress leakage while retaining the phase of the estimated accompaniment."""
+    kw = dict(nperseg=2048, noverlap=1536)
+    mix = signal.stft(x, **kw)[2]
+    inst = signal.stft(music, **kw)[2]
+
+    def rms(z):
+        # Link channels and smooth power over nearby time/frequency bins.
+        power = np.mean(np.abs(z) ** 2, axis=0)
+        return np.sqrt(gaussian_filter(power, (1.3, 1.5)))
+
+    kept = rms(inst)
+    removed = rms(mix - inst)
+    ratio = kept / (kept + removed + 1e-9)
+    gain = np.minimum(1, ratio * 1.65) ** 1.3
+    if voice is not None:
+        v = signal.stft(voice, **kw)[2]
+        speech = rms(v)
+        confidence = speech / (rms(mix - v) + speech + 1e-9)
+        gain = np.minimum(1, ratio * 1.45) ** 2 * (1 - 0.97 * confidence**1.3)
+
+        # In speech-dominated frames reduce leakage between harmonics, without
+        # ducking bass, high game cues or bins that both models keep.
+        hz = np.fft.rfftfreq(2048, 1 / RATE)
+        band = (hz >= 250) & (hz <= 4000)
+        dominance = np.sqrt(
+            np.sum(speech[band] ** 2, axis=0) / (np.sum(kept[band] ** 2, axis=0) + 1e-9)
+        )
+        strength = gaussian_filter(np.clip((dominance - 2) / 3, 0, 1), 3)
+        weight = np.interp(hz, [80, 200, 4000, 6500], [0, 1, 1, 0]).astype(np.float32)
+        gain *= 1 - 0.8 * weight[:, None] * strength * np.minimum(1, confidence * 2.5)
+
+    # Do not synthesize energy where the source has none, even in fast mode.
+    ceiling = np.minimum(1, np.abs(mix) / (np.abs(inst) + 1e-10))
+    result = signal.istft(inst * gain * ceiling, **kw)[1]
+    return result[:, : x.shape[-1]]
+
+
+def process_window(x, quality, job=None):
+    def predict(data, label, vocals=False):
+        if job is not None:
+            if job["cancel"]:
+                raise ValueError("处理已取消")
+            job["stage"] = label
+        return separate(data, vocals=vocals)
+
+    music = predict(x, "正在分离人声")
+    if quality != "fast":
+        # Odd-symmetric estimate cancels the MDX bias, including its response to silence.
+        music = (music - predict(-x, "正在消除模型底噪")) * 0.5
+    voice = predict(x, "正在抑制重叠人声", True) if quality == "strong" else None
+    return clean(x, music, voice)
+
+
+def chunks(raw, frames, quality, job=None):
     # Retain context outside each window and crossfade adjacent estimates.
-    overlap = 32 * HOP if high else 0
+    overlap = (8 if quality == "fast" else 32) * HOP
     fade = np.sin(np.linspace(0, np.pi / 2, overlap, dtype=np.float32)) ** 2
     tail = None
     with raw.open("rb") as source:
@@ -76,9 +142,7 @@ def chunks(raw, frames, high):
             x = np.zeros((2, SIZE), np.float32)
             x[:, left : left + len(data)] = data.T
             count = min(STEP, frames - pos)
-            y = separate(x)
-            if high:
-                y = 0.25 * y + 0.75 * separate(y) / 1.022
+            y = process_window(x, quality, job)
             y = y[:, MARGIN : MARGIN + count]
             if tail is not None:
                 y[:, :overlap] = tail * (1 - fade) + y[:, :overlap] * fade
@@ -146,7 +210,7 @@ def codec(fmt):
     return ["-c:a", "pcm_s24le"]
 
 
-def export(path, mode, fmt, high, job):
+def export(path, mode, fmt, quality, job):
     output = path.with_name("result." + fmt)
     src = source_args(path)
     if mode == "original":
@@ -183,12 +247,16 @@ def export(path, mode, fmt, high, job):
     job["stage"] = (
         "正在加载分离模型" if MODEL.exists() else "首次下载分离模型，约 67 MB"
     )
-    get_model()
-    job["stage"] = "正在分离人声"
+    get_model(False)
+    if quality == "strong":
+        job["stage"] = (
+            "正在加载人声模型" if VOCAL_MODEL.exists() else "首次下载人声模型，约 67 MB"
+        )
+        get_model(True)
     music = path.with_name("music")
     peak = 0.0
     with music.open("wb") as target:
-        for samples in chunks(raw, frames, high):
+        for samples in chunks(raw, frames, quality, job):
             if job["cancel"]:
                 raise ValueError("处理已取消")
             peak = max(peak, float(np.max(np.abs(samples))))
@@ -305,9 +373,10 @@ def extract():
             or (mode != "original" and fmt == "m4a")
         ):
             return "不支持的处理模式或格式", 400
-        output = export(
-            path, mode, fmt, request.args.get("quality", "high") == "high", job
-        )
+        quality = request.args.get("quality", "high")
+        if quality not in ("fast", "high", "strong"):
+            return "不支持的分离质量", 400
+        output = export(path, mode, fmt, quality, job)
 
         def read_result():
             with output.open("rb") as handle:

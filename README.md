@@ -10,7 +10,17 @@
 
 原视频使用 AAC 时，推荐 M4A 直接复制音轨，无需再次压缩。若封装失败可改用 24 位 WAV。原声 WAV 保留原采样率，伴奏 WAV 为 44.1 kHz 立体声。MP3 使用 320 kbps。转码无法恢复原文件已丢失的细节。
 
-去人声默认使用高质量模式，对第一次分离的结果再次处理，混合两次输出，片段交界处交叉淡化，并为过高的峰值留出余量。若乐器被削弱，可切换到快速模式，使用单次分离。视频优先复制原画面，封装失败时再转换为 H.264，音频使用 AAC。仅保留第一条视频流和处理后的音轨，字幕和其他音轨不会导出。浏览器无法播放时可下载到本地播放器打开。
+## 去人声时如何选择
+
+| 分离质量 | 用途 | 处理方式 |
+|---|---|---|
+| 高质量 · 降底噪（默认） | 兼顾音乐和音效 | 同一段音频正反相各推理一次，抵消模型产生的固定底噪 |
+| 多人声强力去除 · 双模型 | 游戏通话、多人抢话、对白残留 | 额外用 Voc_FT 估计人声，在人声占比高的时频区域加强抑制，处理更慢 |
+| 快速 | 先检查大致效果 | 单次推理，保留频谱限制和片段交叉淡化 |
+
+建议始终从原视频重新处理。若多人声模式下乐器、游戏提示音或空间感变弱，请改用高质量。原片本身的底噪、混响或经过变声处理的对白仍可能保留。三种设置均限制原片中很弱的频率被放大，对左右声道使用相同的抑制强度。正反相降噪思路参考 [python-audio-separator 的 MDX 实现](https://github.com/nomadkaraoke/python-audio-separator/blob/main/audio_separator/separator/architectures/mdx_separator.py)。
+
+视频优先复制原画面，封装失败时再转换为 H.264，音频使用 AAC。仅保留第一条视频流和处理后的音轨，字幕和其他音轨不会导出。浏览器无法播放时可下载到本地播放器打开。
 
 ## Windows 双击启动（Windows 10/11，Intel 或 AMD 64 位）
 
@@ -32,7 +42,7 @@ python -m pip install -r requirements.txt
 python app.py
 ```
 
-首次使用去人声功能时会从 [UVR 模型仓库](https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models) 下载约 67 MB 的 UVR-MDX-NET-Inst_HQ_3.onnx，校验 SHA-256 后缓存为 model.onnx。若下载失败，可手动下载同名模型并改名放在 app.py 旁边。imageio-ffmpeg 提供 FFmpeg。看到服务启动提示后，在浏览器打开 http://127.0.0.1:3000 。
+首次使用去人声功能时会从 [UVR 模型仓库](https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models) 下载约 67 MB 的 UVR-MDX-NET-Inst_HQ_3.onnx，校验 SHA-256 后缓存为 model.onnx。首次选择多人声强力去除时，还会从同一仓库下载约 67 MB 的 UVR-MDX-NET-Voc_FT.onnx 并校验，缓存为 vocals.onnx。若自动下载失败，可手动下载相应模型并改成对应缓存文件名，放在 app.py 旁边。imageio-ffmpeg 提供 FFmpeg。看到服务启动提示后，在浏览器打开 http://127.0.0.1:3000 。
 
 ## 使用边界
 
@@ -43,9 +53,10 @@ python app.py
 
 ## 测试
 
-运行 python -m unittest 测试上传错误和音频封装。运行服务后也可用以下命令测试实际模型。
+运行 python -m unittest 测试静音、极性抵消、模拟人声、分段拼接和导出。运行服务后也可用以下命令测试实际模型。
 
 ```sh
 curl -f -F video=@sample.mp4 http://127.0.0.1:3000/extract -o instrumental.wav
 curl -f -F video=@sample.mp4 "http://127.0.0.1:3000/extract?format=mp3" -o instrumental.mp3
+curl -f -F video=@sample.mp4 "http://127.0.0.1:3000/extract?mode=video&quality=strong" -o processed.mp4
 ```

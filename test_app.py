@@ -16,22 +16,48 @@ class Tests(unittest.TestCase):
                 self.assertEqual(client.post("/extract").status_code, 400)
 
     def test_overlap(self):
-        with tempfile.TemporaryDirectory() as tmp, patch("app.separate", lambda x: x):
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "app.process_window", lambda x, quality, job: x
+        ):
             raw = Path(tmp) / "test"
             for frames in (1, app.STEP, app.STEP + 1, app.STEP * 2 + 123):
                 data = np.random.default_rng(42).random((frames, 2), dtype=np.float32)
                 data.tofile(raw)
-                for high in (False, True):
-                    out = np.concatenate(list(app.chunks(raw, frames, high)))
+                for quality in ("fast", "high", "strong"):
+                    out = np.concatenate(list(app.chunks(raw, frames, quality)))
                     self.assertEqual(out.shape, data.shape)
-                    if high:
-                        data_expected = data * (0.25 + 0.75 / 1.022)
-                    else:
-                        data_expected = data
-                    np.testing.assert_allclose(out, data_expected, atol=2e-7)
+                    np.testing.assert_allclose(out, data, atol=2e-7)
+
+    def test_model_bias_on_silence(self):
+        silence = np.zeros((2, app.SIZE), dtype=np.float32)
+        with patch("app.separate", return_value=np.full_like(silence, 0.001)):
+            for mode in ("fast", "high", "strong"):
+                self.assertFalse(app.process_window(silence, mode).any())
+
+    def test_balanced_polarities(self):
+        x = np.random.default_rng(3).normal(0, 0.05, (2, app.SIZE)).astype("f")
+
+        def biased(data, vocals):
+            return data + 0.001
+
+        with patch("app.separate", side_effect=biased) as model:
+            result = app.process_window(x, "high")
+            self.assertEqual(model.call_count, 2)
+            np.testing.assert_allclose(result, x, atol=2e-7)
+
+    def test_vocal_mask(self):
+        t = np.arange(app.SIZE, dtype=float) / app.RATE
+        voice = np.tile(np.sin(2 * np.pi * 500 * t), (2, 1)).astype("f")
+        music = np.tile(np.sin(2 * np.pi * 2400 * t), (2, 1)).astype("f")
+        mix = music + voice
+        leaked = music + 0.45 * voice
+        normal = app.clean(mix, leaked)
+        strong = app.clean(mix, leaked, voice)
+        self.assertLess(np.mean(strong * voice), 0.2 * np.mean(normal * voice))
+        self.assertGreater(np.mean(strong * music), 0.98 * np.mean(music**2))
 
     @patch("app.get_model")
-    @patch("app.separate", lambda x: x)
+    @patch("app.separate", lambda x, vocals: np.zeros_like(x) if vocals else x)
     def test_modes(self, model):
         with tempfile.TemporaryDirectory() as tmp:
             video = Path(tmp) / "clip.mp4"
@@ -53,10 +79,10 @@ class Tests(unittest.TestCase):
                 video,
             )
 
-            def extract(mode, fmt):
+            def extract(mode, fmt, quality="high"):
                 with app.app.test_client() as client:
                     with client.post(
-                        f"/extract?mode={mode}&format={fmt}",
+                        f"/extract?mode={mode}&format={fmt}&quality={quality}",
                         data={"video": (io.BytesIO(video.read_bytes()), "clip.mp4")},
                     ) as res:
                         self.assertEqual(res.status_code, 200)
@@ -69,4 +95,4 @@ class Tests(unittest.TestCase):
             self.assertIn(b"ftyp", extract("original", "m4a")[:16])
             model.assert_not_called()
             self.assertGreater(len(extract("music", "mp3")), 30000)
-            self.assertIn(b"ftyp", extract("video", "mp4")[:16])
+            self.assertIn(b"ftyp", extract("video", "mp4", "strong")[:16])
